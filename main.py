@@ -2744,11 +2744,10 @@ async def maybe_reflect(chat_id, user_id, user_name):
 
 
 # =========================
-# CROSS-SESSION RECALL (search Anna's own past conversations)
+# CONVERSATION RECALL (search Anna's current conversation)
 # =========================
-# Detects when the user references the past, then keyword-searches ALL of that
-# user's stored conversations (every chat she's seen them in) and injects the most
-# relevant old lines — so she can recall specifics even from other chats.
+# Detects when the user references the past, then keyword-searches the current
+# chat's stored conversation and injects the most relevant old lines.
 _RECALL_RE = re.compile(
     r"\b(remember|recall|you said|i told you|did i (tell|say|mention)|what did (we|i)|"
     r"last time|back when|the other day|earlier|previously|we talked about|i mentioned)\b",
@@ -2762,27 +2761,27 @@ _RECALL_STOPWORDS = {
 }
 
 
-def search_user_history(user_id, query, max_results=3):
-    """Keyword search across ALL of a user's stored conversations (every chat).
-    Returns up to N (role, content) pairs most relevant to the query."""
+def search_user_history(chat_id, user_id, query, max_results=3):
+    """Keyword-search one chat's stored conversation.
+
+    Chat isolation is important because the same Telegram user can participate
+    in private messages and multiple group chats.
+    """
     words = [
         w for w in re.findall(r"[a-z0-9']+", query.lower())
         if len(w) >= 4 and w not in _RECALL_STOPWORDS
     ]
     if not words:
         return []
-    suffix = f"_{user_id}"
+    key = get_conversation_key(chat_id, user_id)
     scored = []
-    for key, msgs in _conversation_history.items():
-        if not key.endswith(suffix):
+    for m in _conversation_history.get(key, []):
+        content = m.get("content", "")
+        if not content:
             continue
-        for m in msgs:
-            content = m.get("content", "")
-            if not content:
-                continue
-            score = sum(1 for w in words if w in content.lower())
-            if score:
-                scored.append((score, m.get("role"), content))
+        score = sum(1 for w in words if w in content.lower())
+        if score:
+            scored.append((score, m.get("role"), content))
     scored.sort(key=lambda x: x[0], reverse=True)
     out, seen = [], set()
     for _, role, content in scored:
@@ -3519,10 +3518,10 @@ async def anna_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "they came from corrections or fact-checked answers):\n" + facts_block
         )
 
-    # Cross-session recall — if the user references the past, search ALL their chats
+    # Conversation recall — if the user references the past, search this chat only
     if _RECALL_RE.search(text):
         recent_contents = {m.get("content", "") for m in get_history(chat_id, user_id)[-(MAX_HISTORY * 2):]}
-        recalled = [(r, c) for r, c in search_user_history(user_id, text) if c not in recent_contents]
+        recalled = [(r, c) for r, c in search_user_history(chat_id, user_id, text) if c not in recent_contents]
         if recalled:
             lines = [f"- {'I said' if r == 'assistant' else 'they said'}: {c[:200]}" for r, c in recalled]
             full_system_prompt += (
