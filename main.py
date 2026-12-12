@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -3160,8 +3161,8 @@ async def try_send_reaction(update, context, emoji):
 # =========================
 # VISION (image understanding via Gemini Flash)
 # =========================
-async def _fetch_photo_url(update, context):
-    """Get a public URL for the largest photo on the message (or its replied-to message)."""
+async def _fetch_photo_data(update, context):
+    """Get an in-memory data URI for the largest photo on the message."""
     msg = update.message
     target = None
     if msg.photo:
@@ -3174,7 +3175,8 @@ async def _fetch_photo_url(update, context):
     file_id = target.photo[-1].file_id
     try:
         tg_file = await context.bot.get_file(file_id)
-        return tg_file.file_path  # already a full https URL
+        photo = await tg_file.download_as_bytearray()
+        return f"data:image/jpeg;base64,{base64.b64encode(photo).decode('ascii')}"
     except Exception as e:
         logger.warning(f"Could not fetch photo file path: {e}")
         return None
@@ -3866,9 +3868,9 @@ async def anna_photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     user_name = user.username or user.first_name or "friend"
     update_memory(user_id, user_name, caption_text)
 
-    # Get image URL
-    image_url = await _fetch_photo_url(update, context)
-    if not image_url:
+    # Get image data
+    image_data = await _fetch_photo_data(update, context)
+    if not image_data:
         return  # Couldn't fetch — silently skip
 
     # Build system prompt with memory + vision context
@@ -3893,7 +3895,7 @@ async def anna_photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         pass
 
     history = get_history(update.effective_chat.id, user_id)
-    reply = await anna_describe_image(image_url, caption_text, full_prompt, history)
+    reply = await anna_describe_image(image_data, caption_text, full_prompt, history)
     if reply:
         reply = _sanitize_reply(reply, user_text=caption_text or "", max_chars=300)
         add_to_history(update.effective_chat.id, user_id, "user", f"[sent an image] {caption_text}".strip())
