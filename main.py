@@ -176,7 +176,8 @@ def save_json(path, data):
     """Atomic save: write to temp file then rename. Prevents corruption on concurrent writes / crashes."""
     try:
         tmp_path = f"{path}.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
         os.replace(tmp_path, path)
     except Exception as e:
